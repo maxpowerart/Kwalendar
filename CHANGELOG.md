@@ -3,6 +3,13 @@
 Each release's section is shown in Kwalendar's "Update available" dialog and on its GitHub
 release page. The heading must be `## <version>` (the release workflow looks it up by version).
 
+## 0.3.2
+
+Changed
+- Reminders before a meeting are ordinary notifications again. The alarm now rings when the
+  meeting starts and keeps ringing until you press Join, Snooze or Dismiss.
+- Meetings you declined send neither the reminder nor the alarm, including a snoozed one.
+
 ## 0.3.1
 
 New

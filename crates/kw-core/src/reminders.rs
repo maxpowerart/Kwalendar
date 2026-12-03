@@ -15,13 +15,14 @@ struct Due {
     at: i64,
     key: String,
     minutes: i64,
+    alarm: bool,
     inst: Instance,
 }
 
 #[derive(Default)]
 pub(crate) struct ReminderState {
     cache: Mutex<Option<(i64, Vec<Due>)>>,
-    snoozed: Mutex<Vec<(i64, Instance)>>,
+    snoozed: Mutex<Vec<(i64, Instance, bool)>>,
 }
 
 impl ReminderState {
@@ -29,25 +30,40 @@ impl ReminderState {
         *self.cache.lock().unwrap() = None;
     }
 
-    pub fn snooze(&self, inst: Instance, minutes: i64) {
+    pub fn snooze(&self, inst: Instance, minutes: i64, alarm: bool) {
         let at = chrono::Utc::now().timestamp_millis() + minutes.max(1) * 60_000;
-        self.snoozed.lock().unwrap().push((at, inst));
+        self.snoozed.lock().unwrap().push((at, inst, alarm));
     }
+}
+
+fn declined(inst: &Instance) -> bool {
+    inst.self_response.as_deref() == Some("declined")
 }
 
 impl Core {
     fn rebuild_reminders(&self, now: i64) -> Vec<Due> {
         let Ok(list) = self.instances(now - GRACE_MS, now + HORIZON_MS) else { return vec![] };
+        let alarm = self.config().alarm;
         let mut out = Vec::new();
+        let mut push = |at: i64, key: String, minutes: i64, alarm: bool, inst: &Instance| {
+            if at > now - GRACE_MS && at <= now + HORIZON_MS {
+                out.push(Due { at, key, minutes, alarm, inst: inst.clone() });
+            }
+        };
         for inst in list {
-            if inst.self_response.as_deref() == Some("declined") {
+            if declined(&inst) {
                 continue;
             }
+            // Timed events with any reminder also ring at their start; that alarm replaces a reminder set to 0 min.
+            let ring = alarm && !inst.all_day && !inst.reminders.is_empty();
             for &m in &inst.reminders {
-                let at = inst.start - m * 60_000;
-                if at > now - GRACE_MS && at <= now + HORIZON_MS {
-                    out.push(Due { at, key: format!("{}|{}|{}", inst.key, inst.start, m), minutes: m, inst: inst.clone() });
+                if ring && m == 0 {
+                    continue;
                 }
+                push(inst.start - m * 60_000, format!("{}|{}|{}", inst.key, inst.start, m), m, false, &inst);
+            }
+            if ring {
+                push(inst.start, format!("{}|{}|alarm", inst.key, inst.start), 0, true, &inst);
             }
         }
         out.sort_by_key(|d| d.at);
@@ -71,7 +87,7 @@ impl Core {
                     }
                     let _ = self.db.mark_fired(&d.key, now / 1000);
                     if cfg.reminders_enabled && !muted {
-                        fire.push(Reminder { key: d.key.clone(), instance: d.inst.clone(), minutes_before: d.minutes });
+                        fire.push(Reminder { key: d.key.clone(), instance: d.inst.clone(), minutes_before: d.minutes, alarm: d.alarm });
                     }
                 }
                 due.retain(|d| d.at > now - GRACE_MS);
@@ -79,11 +95,14 @@ impl Core {
         }
         {
             let mut sn = self.reminders.snoozed.lock().unwrap();
-            let (ready, rest): (Vec<_>, Vec<_>) = sn.drain(..).partition(|(at, _)| *at <= now);
+            let (ready, rest): (Vec<_>, Vec<_>) = sn.drain(..).partition(|(at, ..)| *at <= now);
             *sn = rest;
-            for (_, inst) in ready {
+            for (_, inst, alarm) in ready {
+                // Declined or deleted while snoozed: stay quiet.
+                let fresh = self.instances(inst.start, inst.start + 1).ok().and_then(|l| l.into_iter().find(|i| i.key == inst.key));
+                let Some(inst) = fresh.filter(|i| !declined(i)) else { continue };
                 let minutes = ((inst.start - now) / 60_000).max(0);
-                fire.push(Reminder { key: format!("{}|snooze|{now}", inst.key), instance: inst, minutes_before: minutes });
+                fire.push(Reminder { key: format!("{}|snooze|{now}", inst.key), instance: inst, minutes_before: minutes, alarm });
             }
         }
         for r in fire {
@@ -94,7 +113,7 @@ impl Core {
 
 #[cfg(test)]
 mod tests {
-    use crate::models::EventRow;
+    use crate::models::{Attendee, EventRow};
     use crate::test_core;
 
     #[test]
@@ -123,5 +142,52 @@ mod tests {
         assert!(!core.db.was_fired(&format!("acc|cal|e1|{}|10", (now + 600) * 1000)).unwrap());
         core.check_reminders((now + 1) * 1000);
         assert!(core.db.was_fired(&format!("acc|cal|e1|{}|10", (now + 600) * 1000)).unwrap());
+    }
+
+    fn event(id: &str, start: i64, response: &str) -> EventRow {
+        EventRow {
+            account_id: "acc".into(),
+            calendar_id: "cal".into(),
+            id: id.into(),
+            status: "confirmed".into(),
+            summary: Some("Sync".into()),
+            start_ts: Some(start),
+            end_ts: Some(start + 1800),
+            reminders_default: true,
+            attendees: vec![Attendee {
+                email: "me@x".into(),
+                name: None,
+                response: response.into(),
+                is_self: true,
+                organizer: false,
+                optional: false,
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn alarm_at_start_unless_declined() {
+        let core = test_core();
+        core.db.upsert_account("acc", "me@x", None).unwrap();
+        core.db
+            .upsert_calendar("acc", "cal", "C", "#fff", "owner", true, None, &[10], true)
+            .unwrap();
+        let now = chrono::Utc::now().timestamp();
+        let start = now + 600;
+        core.db.upsert_event(&event("go", start, "accepted")).unwrap();
+        core.db.upsert_event(&event("no", start, "declined")).unwrap();
+        let fired = |id: &str, tail: &str| core.db.was_fired(&format!("acc|cal|{id}|{}|{tail}", start * 1000)).unwrap();
+
+        // 10 min before: the plain reminder, no alarm yet.
+        core.check_reminders((now + 1) * 1000);
+        assert!(fired("go", "10"));
+        assert!(!fired("go", "alarm"));
+        // At the start: the alarm.
+        core.check_reminders((start + 1) * 1000);
+        assert!(fired("go", "alarm"));
+        // Declined: neither.
+        assert!(!fired("no", "10"));
+        assert!(!fired("no", "alarm"));
     }
 }

@@ -165,6 +165,8 @@ pub struct Reminder {
     pub key: String,
     pub instance: Instance,
     pub minutes_before: i64,
+    /// The event is starting: ring until acted on, instead of a one-time notification.
+    pub alarm: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]

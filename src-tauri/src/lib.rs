@@ -202,6 +202,9 @@ fn autostart_set(app: AppHandle, enabled: bool) -> Res<()> {
 #[tauri::command]
 fn test_notification(app: AppHandle, s: State<AppState>) {
     let now = chrono::Utc::now().timestamp_millis();
+    // With the alarm on, show the one that rings at the start: that is the sound worth checking.
+    let alarm = s.core.config().alarm;
+    let lead = if alarm { 0 } else { 10 * 60_000 };
     let inst = Instance {
         key: "test".into(),
         account_id: String::new(),
@@ -209,8 +212,8 @@ fn test_notification(app: AppHandle, s: State<AppState>) {
         event_id: "test".into(),
         master_id: None,
         title: tr!("Проверка уведомлений", "Notification test"),
-        start: now + 10 * 60_000,
-        end: now + 40 * 60_000,
+        start: now + lead,
+        end: now + lead + 30 * 60_000,
         all_day: false,
         start_date: None,
         end_date: None,
@@ -229,7 +232,7 @@ fn test_notification(app: AppHandle, s: State<AppState>) {
         reminders: vec![10],
         reminders_default: true,
     };
-    toast::reminder(&app, s.core.clone(), kw_core::Reminder { key: "test".into(), instance: inst, minutes_before: 10 });
+    toast::reminder(&app, s.core.clone(), kw_core::Reminder { key: "test".into(), instance: inst, minutes_before: lead / 60_000, alarm });
 }
 
 /// Whether the tray icon currently carries the "event soon" dot, to avoid resetting the icon every tick.

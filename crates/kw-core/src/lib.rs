@@ -265,8 +265,8 @@ impl Core {
         Ok(())
     }
 
-    pub fn snooze(&self, inst: Instance, minutes: i64) {
-        self.reminders.snooze(inst, minutes);
+    pub fn snooze(&self, inst: Instance, minutes: i64, alarm: bool) {
+        self.reminders.snooze(inst, minutes, alarm);
     }
 
     /// Background loop: incremental sync, faster while the window is focused.

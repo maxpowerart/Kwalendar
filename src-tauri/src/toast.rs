@@ -109,10 +109,10 @@ pub fn register_aumid(_icon_path: Option<&std::path::Path>) {}
 pub fn reminder(app: &AppHandle, core: Arc<Core>, r: Reminder) {
     use tauri_winrt_notification::{LoopableSound, Scenario, Sound, Toast};
     let inst = r.instance.clone();
-    let cfg = core.config();
+    let alarm = r.alarm;
     // An alarm toast stays on screen and loops its sound until a button is pressed.
-    let (scenario, sound) = if cfg.alarm {
-        let s = cfg.alarm_sound.parse().unwrap_or(LoopableSound::Alarm);
+    let (scenario, sound) = if alarm {
+        let s = core.config().alarm_sound.parse().unwrap_or(LoopableSound::Alarm);
         (Scenario::Alarm, Sound::Loop(s))
     } else {
         (Scenario::Reminder, Sound::Reminder)
@@ -137,7 +137,7 @@ pub fn reminder(app: &AppHandle, core: Arc<Core>, r: Reminder) {
                     crate::open_external(&app2, link);
                 }
             }
-            Some("snooze") => core.snooze(inst.clone(), 5),
+            Some("snooze") => core.snooze(inst.clone(), 5, alarm),
             Some("dismiss") => {}
             _ => {
                 show_main(&app2);
