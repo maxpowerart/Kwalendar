@@ -3,6 +3,12 @@
 Each release's section is shown in Kwalendar's "Update available" dialog and on its GitHub
 release page. The heading must be `## <version>` (the release workflow looks it up by version).
 
+## 0.3.3
+
+Changed
+- The alarm rings at the start of every timed meeting, even one with no reminders set.
+  Reminders, including one set to 0 minutes, always come as ordinary notifications.
+
 ## 0.3.2
 
 Changed

@@ -54,12 +54,9 @@ impl Core {
             if declined(&inst) {
                 continue;
             }
-            // Timed events with any reminder also ring at their start; that alarm replaces a reminder set to 0 min.
-            let ring = alarm && !inst.all_day && !inst.reminders.is_empty();
+            // Reminders are plain notifications; every timed event also rings at its start, reminders or not.
+            let ring = alarm && !inst.all_day;
             for &m in &inst.reminders {
-                if ring && m == 0 {
-                    continue;
-                }
                 push(inst.start - m * 60_000, format!("{}|{}|{}", inst.key, inst.start, m), m, false, &inst);
             }
             if ring {
@@ -177,6 +174,7 @@ mod tests {
         let start = now + 600;
         core.db.upsert_event(&event("go", start, "accepted")).unwrap();
         core.db.upsert_event(&event("no", start, "declined")).unwrap();
+        core.db.upsert_event(&EventRow { reminders_default: false, ..event("bare", start, "accepted") }).unwrap();
         let fired = |id: &str, tail: &str| core.db.was_fired(&format!("acc|cal|{id}|{}|{tail}", start * 1000)).unwrap();
 
         // 10 min before: the plain reminder, no alarm yet.
@@ -186,6 +184,9 @@ mod tests {
         // At the start: the alarm.
         core.check_reminders((start + 1) * 1000);
         assert!(fired("go", "alarm"));
+        // No reminders at all: still rings at the start.
+        assert!(!fired("bare", "10"));
+        assert!(fired("bare", "alarm"));
         // Declined: neither.
         assert!(!fired("no", "10"));
         assert!(!fired("no", "alarm"));

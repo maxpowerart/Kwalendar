@@ -1,6 +1,6 @@
 [package]
 name = "kwalendar"
-version = "0.3.2"
+version = "0.3.3"
 edition = "2021"
 description = "Kwalendar — fast desktop calendar for Google accounts"
 
